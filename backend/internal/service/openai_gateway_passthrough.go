@@ -259,6 +259,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		body = compressedBody
 	}
 
+	// 上游不支持音频输入：历史里一旦带上一段 input_audio，之后每一轮都会
+	// 400 audio_input_unavailable，整个会话被锁死。这里替换成文本说明。fail-open。
+	if strippedBody, audioRemoved, audioErr := stripUnsupportedAudioInputsInOpenAIBody(body); audioErr == nil && audioRemoved > 0 {
+		body = strippedBody
+	}
+
 	// Apply OpenAI fast policy to the passthrough body (filter/block by service_tier).
 	// 统一使用 upstream 视角的 model：透传路径下 body 已经过 compact 映射 +
 	// OAuth normalize，body 中的 model 字段即上游真正会看到的 slug。
