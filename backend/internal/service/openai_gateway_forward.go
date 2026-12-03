@@ -697,6 +697,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 	}
 
+	// 上游不支持音频输入：历史里一旦带上一段 input_audio，之后每一轮都会
+	// 400 audio_input_unavailable，整个会话被锁死。这里原地把它替换成文本说明。
+	// 与图片压缩同构：解码 → 原地改 → markDecodedModified。
+	if bytes.Contains(body, []byte("input_audio")) {
+		decoded, decodeErr := ensureReqBody()
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		if removed := stripAudioFromOpenAIInput(decoded["input"]); removed > 0 {
+			markDecodedModified()
+			slog.Warn("openai_input_audio_stripped", "removed_parts", removed)
+		}
+	}
+
 	rawTier := requestView.ServiceTier
 	if forcedTier := openAIGroupForcedServiceTier(ctx, account, upstreamModel); forcedTier != "" {
 		rawTier = forcedTier
