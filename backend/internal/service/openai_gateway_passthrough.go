@@ -265,6 +265,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		body = strippedBody
 	}
 
+	// 新模型（gpt-6.3+）不接受 reasoning.effort="none"，老客户端默认会发 none。
+	// 这里去掉该字段，让上游用默认档。fail-open。
+	if normalizedBody, reasoningChanged := normalizeReasoningEffortNone(body); reasoningChanged {
+		body = normalizedBody
+	}
+
 	// Apply OpenAI fast policy to the passthrough body (filter/block by service_tier).
 	// 统一使用 upstream 视角的 model：透传路径下 body 已经过 compact 映射 +
 	// OAuth normalize，body 中的 model 字段即上游真正会看到的 slug。

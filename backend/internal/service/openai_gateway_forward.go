@@ -472,8 +472,19 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 	}
 	if requestView.ReasoningEffort == "minimal" {
-		markPatchSet("reasoning.effort", "none")
-		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: minimal -> none (account: %s)", account.Name)
+		// 新模型（gpt-6.3+）不接受 "none"，改写目标要跟着模型走。
+		effortTarget := "none"
+		if openAIModelRejectsEffortNone(upstreamModel) {
+			effortTarget = "low"
+		}
+		markPatchSet("reasoning.effort", effortTarget)
+		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: minimal -> %s (account: %s, model: %s)", effortTarget, account.Name, upstreamModel)
+	}
+	// 客户端也可能直接发 none；对拒绝 none 的模型同样兜底成 low。
+	if openAIModelRejectsEffortNone(upstreamModel) && strings.EqualFold(strings.TrimSpace(requestView.ReasoningEffort), "none") {
+		markPatchSet("reasoning.effort", "low")
+		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: none -> low (account: %s, model: %s)", account.Name, upstreamModel)
+	}
 	}
 	if requestView.TextFormatType == "json_schema" || requestView.ResponseFormatType == "json_schema" {
 		decoded, decodeErr := ensureReqBody()

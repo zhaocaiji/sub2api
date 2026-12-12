@@ -1,0 +1,85 @@
+package service
+
+// 新版模型（如 gpt-6.3-astra）不接受 reasoning.effort = "none"：
+//
+//	400 unsupported_value: Unsupported value: 'none' is not supported with the
+//	'gpt-6.3-astra' model. Supported values are: 'low', 'medium', 'high', 'xhigh', 'max'.
+//
+// 老客户端不认识新模型，会按默认值发 "none"，于是整轮失败。
+// 这里在网关层做兼容：模型明确拒绝 none 时，把 effort 删掉（等价于不指定，
+// 上游自己选默认档），比硬塞 "low" 更贴近「用户没表达偏好」。
+//
+// 只作用于已知拒绝 none 的模型前缀，其它模型原样透传。
+
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"strings"
+)
+
+// openAIEffortNoneRejectingModels 是不接受 reasoning.effort="none" 的模型前缀。
+var openAIEffortNoneRejectingModels = []string{
+	// 实测：gpt-6 / 6.1-sol / 6.2 / 6.3 都拒绝 "none"，只接受 low 及以上。
+	// 统一按 "gpt-6" 前缀处理，5.x 等其他系列不受影响。
+	"gpt-6",
+}
+
+func openAIModelRejectsEffortNone(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return false
+	}
+	for _, p := range openAIEffortNoneRejectingModels {
+		if strings.HasPrefix(m, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeReasoningEffortNone 在模型不接受 "none" 时移除 reasoning.effort。
+// 返回 (新 body, 是否变更)。
+func normalizeReasoningEffortNone(body []byte) ([]byte, bool) {
+	if len(body) == 0 || !bytes.Contains(body, []byte(`"reasoning"`)) {
+		return body, false
+	}
+
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return body, false // fail-open
+	}
+
+	model, _ := req["model"].(string)
+	if !openAIModelRejectsEffortNone(model) {
+		return body, false
+	}
+
+	reasoning, ok := req["reasoning"].(map[string]any)
+	if !ok || len(reasoning) == 0 {
+		return body, false
+	}
+	effort, has := reasoning["effort"]
+	if !has {
+		return body, false
+	}
+	if s, _ := effort.(string); !strings.EqualFold(strings.TrimSpace(s), "none") {
+		return body, false
+	}
+
+	delete(reasoning, "effort")
+	if len(reasoning) == 0 {
+		delete(req, "reasoning")
+	}
+
+	normalized, err := marshalOpenAIUpstreamJSON(req)
+	if err != nil {
+		return body, false
+	}
+	slog.Warn("openai_reasoning_effort_none_dropped",
+		"model", model,
+		"body_bytes_before", len(body),
+		"body_bytes_after", len(normalized),
+	)
+	return normalized, true
+}
