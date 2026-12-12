@@ -270,6 +270,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	if normalizedBody, reasoningChanged := normalizeReasoningEffortNone(body); reasoningChanged {
 		body = normalizedBody
 	}
+	// 网关侧强制档位（与 forward 路径一致）。
+	if forced := openAIForcedReasoningEffort(strings.TrimSpace(gjson.GetBytes(body, "model").String())); forced != "" {
+		if patched, ok := sjson.SetBytes(body, "reasoning.effort", forced); ok == nil {
+			body = patched
+		}
+	}
 
 	// Apply OpenAI fast policy to the passthrough body (filter/block by service_tier).
 	// 统一使用 upstream 视角的 model：透传路径下 body 已经过 compact 映射 +

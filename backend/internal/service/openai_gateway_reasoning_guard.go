@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"os"
 	"strings"
 )
 
@@ -82,4 +83,39 @@ func normalizeReasoningEffortNone(body []byte) ([]byte, bool) {
 		"body_bytes_after", len(normalized),
 	)
 	return normalized, true
+}
+
+// openAIForcedReasoningEffort 返回指定模型前缀被强制使用的 effort 档位。
+// 通过环境变量配置，例如：
+//
+//	GATEWAY_REASONING_FORCE_EFFORT=gpt-6.3:medium
+//
+// 语义：命中前缀的模型，网关无条件把 reasoning.effort 改写为该值。
+// 用途：客户端（Codex App 内置 CLI）模型清单里没有新模型，会固定发 none/minimal，
+// 导致推理强度被压到最低。这个开关让网关侧指定档位，等客户端跟进后置空即可。
+func openAIForcedReasoningEffort(model string) string {
+	raw := strings.TrimSpace(os.Getenv("GATEWAY_REASONING_FORCE_EFFORT"))
+	if raw == "" {
+		return ""
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, rule := range strings.Split(raw, ",") {
+		rule = strings.TrimSpace(rule)
+		if rule == "" {
+			continue
+		}
+		parts := strings.SplitN(rule, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		prefix := strings.ToLower(strings.TrimSpace(parts[0]))
+		effort := strings.TrimSpace(parts[1])
+		if prefix == "" || effort == "" {
+			continue
+		}
+		if strings.HasPrefix(m, prefix) {
+			return effort
+		}
+	}
+	return ""
 }

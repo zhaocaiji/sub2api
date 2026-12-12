@@ -487,6 +487,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	}
 	if requestView.TextFormatType == "json_schema" || requestView.ResponseFormatType == "json_schema" {
+	// 网关侧强制档位（客户端不认识新模型时会固定发 none，推理强度会被压到最低）。
+	if forcedEffort := openAIForcedReasoningEffort(upstreamModel); forcedEffort != "" {
+		currentEffort := strings.TrimSpace(requestView.ReasoningEffort)
+		if !strings.EqualFold(currentEffort, forcedEffort) {
+			markPatchSet("reasoning.effort", forcedEffort)
+			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Forced reasoning.effort: %s -> %s (account: %s, model: %s)", currentEffort, forcedEffort, account.Name, upstreamModel)
+		}
+	}
 		decoded, decodeErr := ensureReqBody()
 		if decodeErr != nil {
 			return nil, decodeErr
