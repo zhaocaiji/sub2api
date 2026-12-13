@@ -51,11 +51,20 @@ func TestReasoningLowUntouched(t *testing.T) {
 	}
 }
 
-func TestReasoningNoneUntouchedForOldModel(t *testing.T) {
+// gpt-6 全系列（6 / 6.1 / 6.2 / 6.3）都拒绝 none，都要被改写。
+func TestReasoningNoneDroppedForG62(t *testing.T) {
 	raw := []byte(`{"model":"gpt-6.2-sol","reasoning":{"effort":"none"},"input":[]}`)
+	if _, changed := normalizeReasoningEffortNone(raw); !changed {
+		t.Fatal("6.2 也拒绝 none，应被改写")
+	}
+}
+
+// 非 gpt-6 系列（如 5.6）保持原样。
+func TestReasoningNoneUntouchedForNonGpt6(t *testing.T) {
+	raw := []byte(`{"model":"gpt-5.6-sol","reasoning":{"effort":"none"},"input":[]}`)
 	out, changed := normalizeReasoningEffortNone(raw)
 	if changed {
-		t.Fatal("6.2 允许 none，不应改")
+		t.Fatal("5.6 不受影响，不应改")
 	}
 	if string(out) != string(raw) {
 		t.Fatal("body 不应变化")

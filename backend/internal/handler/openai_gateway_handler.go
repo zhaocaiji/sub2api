@@ -464,6 +464,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 
+	// 入口统一归一化 reasoning.effort：新模型（gpt-6 全系列）不接受 none/minimal，
+	// 老客户端会固定发 none。在路由到各下游路径之前改写，避免各处校验各自报 400。
+	body = service.NormalizeReasoningEffortForUpstream(body)
+
 	// Reject invalid UTF-8 before JSON transformation so malformed bytes do not
 	// become retryable upstream errors.
 	if !utf8.Valid(body) {

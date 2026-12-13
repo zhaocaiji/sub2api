@@ -17,6 +17,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // Forward forwards request to OpenAI API
@@ -471,30 +472,22 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Upstream model resolved: %s -> %s (account: %s, type: %s, isCodexCLI: %v)", billingModel, upstreamModel, account.Name, account.Type, isCodexCLI)
 		}
 	}
-	if requestView.ReasoningEffort == "minimal" {
-		// 新模型（gpt-6.3+）不接受 "none"，改写目标要跟着模型走。
-		effortTarget := "none"
-		if openAIModelRejectsEffortNone(upstreamModel) {
-			effortTarget = "low"
+	// 统一处理 reasoning.effort：
+	//   - 新模型（gpt-6 全系列）拒绝 none/minimal，只接受 low 及以上；
+	//   - 老客户端不认识新模型，会固定发 none，推理强度被压到最低。
+	// 这里直接改写 body（而不是只登记 patch），因为上游同版本新增的
+	// 校验函数读的是 body，patch 尚未 flush 时会漏掉。
+	if target := resolveReasoningEffortTarget(upstreamModel, requestView.ReasoningEffort); target != "" &&
+		!strings.EqualFold(strings.TrimSpace(requestView.ReasoningEffort), target) {
+		if patched, setErr := sjson.SetBytes(body, "reasoning.effort", target); setErr == nil {
+			body = patched
+			originalBody = patched
+			requestView = newOpenAIRequestView(body)
+			reqBody = nil
+			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Reasoning effort normalized: %s -> %s (account: %s, model: %s)", requestView.ReasoningEffort, target, account.Name, upstreamModel)
 		}
-		markPatchSet("reasoning.effort", effortTarget)
-		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: minimal -> %s (account: %s, model: %s)", effortTarget, account.Name, upstreamModel)
-	}
-	// 客户端也可能直接发 none；对拒绝 none 的模型同样兜底成 low。
-	if openAIModelRejectsEffortNone(upstreamModel) && strings.EqualFold(strings.TrimSpace(requestView.ReasoningEffort), "none") {
-		markPatchSet("reasoning.effort", "low")
-		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: none -> low (account: %s, model: %s)", account.Name, upstreamModel)
-	}
 	}
 	if requestView.TextFormatType == "json_schema" || requestView.ResponseFormatType == "json_schema" {
-	// 网关侧强制档位（客户端不认识新模型时会固定发 none，推理强度会被压到最低）。
-	if forcedEffort := openAIForcedReasoningEffort(upstreamModel); forcedEffort != "" {
-		currentEffort := strings.TrimSpace(requestView.ReasoningEffort)
-		if !strings.EqualFold(currentEffort, forcedEffort) {
-			markPatchSet("reasoning.effort", forcedEffort)
-			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Forced reasoning.effort: %s -> %s (account: %s, model: %s)", currentEffort, forcedEffort, account.Name, upstreamModel)
-		}
-	}
 		decoded, decodeErr := ensureReqBody()
 		if decodeErr != nil {
 			return nil, decodeErr

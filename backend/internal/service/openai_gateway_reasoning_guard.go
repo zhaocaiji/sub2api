@@ -16,6 +16,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"strings"
 )
 
@@ -118,4 +121,42 @@ func openAIForcedReasoningEffort(model string) string {
 		}
 	}
 	return ""
+}
+
+// resolveReasoningEffortTarget 决定这次请求最终应该用的 effort；返回空串表示不改。
+// 优先级：网关强制档位 > 模型拒绝 none 时的兜底。
+func resolveReasoningEffortTarget(model, current string) string {
+	if forced := openAIForcedReasoningEffort(model); forced != "" {
+		return forced
+	}
+	if openAIModelRejectsEffortNone(model) {
+		switch strings.ToLower(strings.TrimSpace(current)) {
+		case "none", "minimal", "":
+			return "low"
+		}
+	}
+	return ""
+}
+
+// NormalizeReasoningEffortForUpstream 是入口层的统一改写：按模型能力与网关配置
+// 把 reasoning.effort 调整到上游可接受的值。供 handler 在读完 body 后立即调用，
+// 确保所有下游路径（透传/转发/兼容桥接）看到的都是合法值。
+func NormalizeReasoningEffortForUpstream(body []byte) []byte {
+	if len(body) == 0 {
+		return body
+	}
+	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	if model == "" {
+		return body
+	}
+	current := strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
+	target := resolveReasoningEffortTarget(model, current)
+	if target == "" || strings.EqualFold(current, target) {
+		return body
+	}
+	patched, err := sjson.SetBytes(body, "reasoning.effort", target)
+	if err != nil {
+		return body
+	}
+	return patched
 }
